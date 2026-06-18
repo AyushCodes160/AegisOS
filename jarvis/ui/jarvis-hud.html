@@ -1,0 +1,374 @@
+<!--
+  JARVIS — voice runtime HUD overlay
+  Single-file UI mockup. Drop into a pywebview / Electron / Tauri window,
+  or open directly in a browser. No build step, no external assets.
+
+  The card with the reactor IS the overlay. Everything below the hairline
+  ("preview controls") is just here so you can see every state — delete that
+  block when you wire it to the real assistant.
+
+  Wiring points are marked with  // >>> HOOK
+-->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  /* ---------- design tokens ---------- */
+  :root{
+    --bg-0:#04070d; --bg-1:#070c16;
+    --ink:#e8f3fb; --ink-dim:#7f97ab; --ink-faint:#4a5f72;
+    --line:rgba(120,165,200,.14);
+    --glass:rgba(13,22,36,.62);
+
+    /* chrome accent comes from the theme */
+    --accent:#38e1ff; --accent-2:#5e8bff;
+
+    /* status colors are SEMANTIC — they stay put across themes */
+    --c-idle:#3f7d97; --c-listen:var(--accent); --c-think:#9a7bff;
+    --c-speak:#3fe0c8; --c-exec:#ffb24d; --c-ok:#54e08a;
+
+    --state:var(--c-idle);          /* set by the state machine */
+    --r-speed:42s;                  /* outer ring rotation */
+    --sweep:7s;                     /* radar sweep speed   */
+
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  [data-theme="ember"]{ --bg-0:#0a0603; --bg-1:#120a04; --accent:#ffc24d; --accent-2:#ff7a45; --ink:#fbeede; --ink-dim:#b08e6a; --line:rgba(255,180,90,.14); --glass:rgba(28,17,7,.6); }
+  [data-theme="ghost"]{ --bg-0:#070809; --bg-1:#0c0e11; --accent:#cfe0ee; --accent-2:#9fb4c6; --ink:#eef3f7; --ink-dim:#8090a0; --line:rgba(190,205,220,.12); --glass:rgba(16,18,22,.6); }
+
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:var(--sans); color:var(--ink);
+    background:
+      radial-gradient(1200px 700px at 78% -8%, color-mix(in srgb,var(--accent) 12%, transparent), transparent 60%),
+      radial-gradient(900px 600px at 8% 108%, color-mix(in srgb,var(--accent-2) 10%, transparent), transparent 55%),
+      linear-gradient(180deg,var(--bg-1),var(--bg-0));
+    min-height:100%; display:grid; place-items:center; padding:32px;
+    overflow:hidden;
+  }
+  /* faint "desktop" texture so the overlay reads as floating on a screen */
+  body::before{
+    content:""; position:fixed; inset:0; pointer-events:none; opacity:.5;
+    background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:46px 46px; mask:radial-gradient(circle at 50% 42%,#000,transparent 78%);
+  }
+
+  /* ---------- the overlay card ---------- */
+  .hud{
+    position:relative; width:430px; max-width:94vw;
+    background:var(--glass); backdrop-filter:blur(22px) saturate(140%);
+    border:1px solid var(--line); border-radius:22px;
+    box-shadow:0 30px 80px -30px #000, inset 0 1px 0 rgba(255,255,255,.05),
+               0 0 0 1px color-mix(in srgb,var(--state) 22%, transparent),
+               0 0 60px -20px color-mix(in srgb,var(--state) 40%, transparent);
+    padding:18px 18px 16px; transition:box-shadow .6s, width .45s ease;
+  }
+
+  /* title bar */
+  .bar{display:flex; align-items:center; gap:10px}
+  .dots{display:flex; gap:7px}
+  .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-faint);opacity:.5}
+  .dots i:first-child{background:var(--c-exec)} .dots i:nth-child(2){background:var(--c-idle)} .dots i:nth-child(3){background:var(--c-ok)}
+  .wordmark{margin-left:6px;font-family:var(--mono);font-weight:600;letter-spacing:.42em;font-size:13px;
+    color:var(--ink); text-indent:.42em}
+  .ver{font-family:var(--mono);font-size:10px;color:var(--ink-faint);letter-spacing:.18em}
+  .online{margin-left:auto;display:flex;align-items:center;gap:7px;font-family:var(--mono);
+    font-size:10px;letter-spacing:.16em;color:var(--ink-dim);text-transform:uppercase}
+  .online b{width:7px;height:7px;border-radius:50%;background:var(--c-ok);
+    box-shadow:0 0 0 0 var(--c-ok); animation:beat 2.4s infinite}
+  @keyframes beat{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c-ok) 70%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+
+  /* ---------- reactor (the signature) ---------- */
+  .reactor{position:relative;width:236px;height:236px;margin:18px auto 6px}
+  .reactor svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .ringOuter{fill:none;stroke:color-mix(in srgb,var(--accent) 38%,transparent);stroke-width:1.2;
+    stroke-dasharray:2 9;transform-origin:50% 50%;animation:spin var(--r-speed) linear infinite}
+  .ringThin{fill:none;stroke:var(--line);stroke-width:1}
+  .tick{stroke:color-mix(in srgb,var(--ink-dim) 50%,transparent);stroke-width:1.4;stroke-linecap:round}
+  .bar{stroke:var(--state);stroke-width:2.6;stroke-linecap:round;
+    filter:drop-shadow(0 0 4px color-mix(in srgb,var(--state) 75%,transparent));transition:stroke .5s}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* radar sweep */
+  .sweep{position:absolute;inset:14px;border-radius:50%;
+    background:conic-gradient(from 0deg,transparent 0deg,
+      color-mix(in srgb,var(--state) 34%,transparent) 38deg,transparent 70deg);
+    -webkit-mask:radial-gradient(circle,transparent 56%,#000 57%,#000 99%,transparent 100%);
+            mask:radial-gradient(circle,transparent 56%,#000 57%,#000 99%,transparent 100%);
+    opacity:.0;transition:opacity .5s;animation:spin var(--sweep) linear infinite}
+
+  /* glowing core */
+  .core{position:absolute;inset:0;margin:auto;width:96px;height:96px;border-radius:50%;
+    background:radial-gradient(circle at 50% 42%,
+      color-mix(in srgb,var(--state) 92%,white) 0%,
+      var(--state) 30%,
+      color-mix(in srgb,var(--state) 40%,transparent) 64%, transparent 72%);
+    box-shadow:0 0 40px -2px color-mix(in srgb,var(--state) 65%,transparent),
+               inset 0 0 22px color-mix(in srgb,#000 35%,transparent);
+    display:grid;place-items:center;transition:background .5s,box-shadow .5s;
+    animation:breathe 4.2s ease-in-out infinite}
+  .core .glyph{font-family:var(--mono);font-size:11px;letter-spacing:.22em;color:#021018;
+    font-weight:700;text-transform:uppercase;text-shadow:0 0 6px rgba(255,255,255,.5);opacity:.9}
+  @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+
+  /* state-driven intensity */
+  .hud[data-state="idle"]{--state:var(--c-idle);--sweep:14s}
+  .hud[data-state="idle"] .core{filter:saturate(.7) brightness(.85)}
+  .hud[data-state="listening"]{--state:var(--c-listen);--sweep:3.2s}
+  .hud[data-state="listening"] .sweep{opacity:1}
+  .hud[data-state="thinking"]{--state:var(--c-think);--sweep:1.4s}
+  .hud[data-state="thinking"] .sweep{opacity:.9}
+  .hud[data-state="thinking"] .core{animation-duration:1.3s}
+  .hud[data-state="speaking"]{--state:var(--c-speak)}
+  .hud[data-state="executing"]{--state:var(--c-exec);--sweep:2.4s}
+  .hud[data-state="executing"] .sweep{opacity:.85}
+
+  /* ---------- live line + transcript ---------- */
+  .statelabel{text-align:center;font-family:var(--mono);font-size:11px;letter-spacing:.26em;
+    text-transform:uppercase;color:var(--state);transition:color .5s;margin-top:2px}
+  .live{text-align:center;font-size:15px;line-height:1.45;color:var(--ink);
+    min-height:42px;padding:6px 14px 10px;font-weight:450}
+  .live .caret{display:inline-block;width:8px;color:var(--state)}
+
+  .feed{border-top:1px solid var(--line);margin-top:4px;padding-top:12px;
+    display:flex;flex-direction:column;gap:9px;max-height:168px;overflow:auto;scrollbar-width:thin}
+  .row{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.4;
+    animation:rise .35s ease both}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .row .tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
+    padding:3px 7px;border-radius:6px;white-space:nowrap;margin-top:1px}
+  .row.you .tag{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+  .row.sys .tag{background:color-mix(in srgb,var(--ink-dim) 16%,transparent);color:var(--ink-dim)}
+  .row.act .tag{background:color-mix(in srgb,var(--c-exec) 18%,transparent);color:var(--c-exec)}
+  .row.ok  .tag{background:color-mix(in srgb,var(--c-ok) 16%,transparent);color:var(--c-ok)}
+  .row .txt{color:var(--ink)} .row.sys .txt{color:var(--ink-dim)}
+  .row .txt small{color:var(--ink-faint);font-family:var(--mono);font-size:10px;margin-left:6px}
+
+  /* ---------- status chips ---------- */
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}
+  .chip{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;
+    letter-spacing:.08em;color:var(--ink-dim);background:rgba(255,255,255,.025);
+    border:1px solid var(--line);border-radius:999px;padding:5px 10px}
+  .chip b{width:6px;height:6px;border-radius:50%;background:var(--c-ok)}
+  .chip.warn b{background:var(--c-exec)} .chip .v{color:var(--ink)}
+
+  /* compact mode collapses the card to a pill */
+  .hud[data-mode="compact"]{width:300px;padding:12px 14px}
+  .hud[data-mode="compact"] .reactor{width:120px;height:120px;margin:8px auto 2px}
+  .hud[data-mode="compact"] .core{width:52px;height:52px}
+  .hud[data-mode="compact"] .core .glyph{font-size:7px}
+  .hud[data-mode="compact"] .feed,
+  .hud[data-mode="compact"] .chips,
+  .hud[data-mode="compact"] .ver{display:none}
+  .hud[data-mode="compact"] .live{min-height:0;font-size:13px;padding-bottom:4px}
+
+  /* ---------- preview controls (NOT part of the overlay) ---------- */
+  .panel{margin-top:22px;width:430px;max-width:94vw;font-family:var(--mono)}
+  .panel .hd{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-faint);
+    display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .panel .hd::after{content:"";flex:1;height:1px;background:var(--line)}
+  .grp{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+  .grp > span{font-size:10px;color:var(--ink-faint);align-self:center;margin-right:4px;min-width:54px}
+  button{font:inherit;font-size:11px;letter-spacing:.04em;color:var(--ink-dim);cursor:pointer;
+    background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:9px;padding:7px 11px;
+    transition:.18s}
+  button:hover{color:var(--ink);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+  button[aria-pressed="true"]{color:#05121a;background:var(--accent);border-color:var(--accent);
+    box-shadow:0 0 18px -4px var(--accent)}
+  button.go{color:var(--ink);border-color:color-mix(in srgb,var(--c-ok) 50%,transparent)}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  @media (max-width:480px){ body{padding:16px} .wordmark{font-size:11px} }
+  @media (prefers-reduced-motion:reduce){
+    .ringOuter,.sweep,.core,.online b{animation:none!important}
+  }
+</style>
+
+<!-- ================= THE OVERLAY ================= -->
+<div class="hud" id="hud" data-theme="arc" data-state="idle" data-mode="full">
+  <div class="bar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="wordmark">JARVIS</div>
+    <div class="ver">voice runtime · v0.1</div>
+    <div class="online"><b></b> online</div>
+  </div>
+
+  <div class="reactor" aria-hidden="true">
+    <div class="sweep"></div>
+    <svg viewBox="0 0 200 200">
+      <circle class="ringThin" cx="100" cy="100" r="92"></circle>
+      <circle class="ringOuter" cx="100" cy="100" r="84"></circle>
+      <circle class="ringThin" cx="100" cy="100" r="60" style="opacity:.5"></circle>
+      <g id="ticks"></g>
+      <g id="bars"></g>
+    </svg>
+    <div class="core"><span class="glyph" id="glyph">idle</span></div>
+  </div>
+
+  <div class="statelabel" id="statelabel">standby</div>
+  <div class="live" id="live">Listening for “Hey Jarvis”<span class="caret">▍</span></div>
+
+  <div class="feed" id="feed">
+    <div class="row sys"><span class="tag">sys</span><span class="txt">Runtime started · wake word armed <small>09:41</small></span></div>
+  </div>
+
+  <div class="chips">
+    <div class="chip"><b></b>wake word <span class="v">on</span></div>
+    <div class="chip"><b></b>mic <span class="v">ok</span></div>
+    <div class="chip"><b></b>brain <span class="v">cloud</span></div>
+    <div class="chip warn"><b></b>device <span class="v">cpu · m3</span></div>
+  </div>
+</div>
+
+<!-- ================= PREVIEW CONTROLS — delete when wiring up ================= -->
+<div class="panel">
+  <div class="hd">preview controls</div>
+  <div class="grp"><span>state</span>
+    <button data-state="idle" aria-pressed="true">idle</button>
+    <button data-state="listening">listening</button>
+    <button data-state="thinking">thinking</button>
+    <button data-state="speaking">speaking</button>
+    <button data-state="executing">executing</button>
+  </div>
+  <div class="grp"><span>theme</span>
+    <button data-theme="arc" aria-pressed="true">arc</button>
+    <button data-theme="ember">ember</button>
+    <button data-theme="ghost">ghost</button>
+  </div>
+  <div class="grp"><span>mode</span>
+    <button data-mode="full" aria-pressed="true">full</button>
+    <button data-mode="compact">compact</button>
+  </div>
+  <div class="grp"><span>demo</span>
+    <button class="go" id="demo">▶ run command sequence</button>
+    <button id="mic">try real mic</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const hud   = document.getElementById('hud');
+  const feed  = document.getElementById('feed');
+  const live  = document.getElementById('live');
+  const label = document.getElementById('statelabel');
+  const glyph = document.getElementById('glyph');
+
+  /* ----- build reactor ticks + radial bars ----- */
+  const NB = 56, ticksG = document.getElementById('ticks'), barsG = document.getElementById('bars');
+  for (let i=0;i<24;i++){
+    const a=i/24*Math.PI*2, x=100+Math.cos(a)*70, y=100+Math.sin(a)*70, x2=100+Math.cos(a)*74, y2=100+Math.sin(a)*74;
+    const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+    l.setAttribute('x1',x);l.setAttribute('y1',y);l.setAttribute('x2',x2);l.setAttribute('y2',y2);
+    l.setAttribute('class','tick'); ticksG.appendChild(l);
+  }
+  const bars=[];
+  for (let i=0;i<NB;i++){
+    const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+    l.setAttribute('class','bar'); barsG.appendChild(l); bars.push(l);
+  }
+  function drawBars(amp){            // amp 0..1
+    for (let i=0;i<NB;i++){
+      const a=i/NB*Math.PI*2;
+      const seed=(Math.sin(i*12.9898)*43758.5453)%1;
+      const len=4 + amp*22*(0.45+Math.abs(Math.sin(t*2.3+i*0.4)*0.6+seed*0.4));
+      const r0=50, r1=r0+len;
+      bars[i].setAttribute('x1',100+Math.cos(a)*r0);
+      bars[i].setAttribute('y1',100+Math.sin(a)*r0);
+      bars[i].setAttribute('x2',100+Math.cos(a)*r1);
+      bars[i].setAttribute('y2',100+Math.sin(a)*r1);
+    }
+  }
+
+  /* ----- animation loop ----- */
+  let t=0, target=0.12, cur=0.12, micAnalyser=null, micData=null;
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  function loop(){
+    t+=0.016;
+    if (micAnalyser){
+      micAnalyser.getByteFrequencyData(micData);
+      let s=0; for(let i=0;i<micData.length;i++) s+=micData[i];
+      target = Math.min(1,(s/micData.length)/120);
+    }
+    cur += (target-cur)*0.12;
+    drawBars(cur);
+    requestAnimationFrame(loop);
+  }
+  if (!reduce) loop(); else drawBars(0.3);
+
+  /* amplitude profile per state (when mic is off) */
+  const AMP={idle:0.12,listening:0.6,thinking:0.32,speaking:0.5,executing:0.4};
+  const GLYPH={idle:'idle',listening:'hear',thinking:'sync',speaking:'talk',executing:'exec'};
+  const LABEL={idle:'standby',listening:'listening',thinking:'thinking',speaking:'speaking',executing:'executing'};
+
+  function setState(s){                                   // >>> HOOK: call from Python bridge
+    hud.dataset.state=s; glyph.textContent=GLYPH[s]; label.textContent=LABEL[s];
+    if(!micAnalyser) target=AMP[s]||0.2;
+    document.querySelectorAll('[data-state]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.state===s));
+  }
+  function setLive(txt,caret=true){ live.innerHTML = txt + (caret?'<span class="caret">▍</span>':''); }
+  function log(kind,tag,txt){                             // >>> HOOK: feed transcript + actions here
+    const now=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const r=document.createElement('div'); r.className='row '+kind;
+    r.innerHTML=`<span class="tag">${tag}</span><span class="txt">${txt}<small>${now}</small></span>`;
+    feed.appendChild(r); feed.scrollTop=feed.scrollHeight;
+  }
+
+  /* ----- controls ----- */
+  document.querySelectorAll('[data-theme]').forEach(b=>b.onclick=()=>{
+    hud.dataset.theme=b.dataset.theme;
+    document.querySelectorAll('[data-theme]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  });
+  document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+    hud.dataset.mode=b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  });
+  document.querySelectorAll('.grp [data-state]').forEach(b=>b.onclick=()=>setState(b.dataset.state));
+
+  /* ----- scripted demo of a real command ----- */
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  let running=false;
+  document.getElementById('demo').onclick=async()=>{
+    if(running) return; running=true;
+    feed.innerHTML=''; setState('idle'); setLive('Listening for “Hey Jarvis”');
+    await sleep(700);
+    setState('listening'); setLive('Hey Jarvis…');
+    await sleep(900); setLive('open Discord in Chrome and go to general');
+    log('you','you','“open Discord in Chrome and go to general”');
+    await sleep(700);
+    setState('thinking'); setLive('Working it out…'); log('sys','plan','Parsed → 3 actions');
+    await sleep(1100);
+    setState('executing'); setLive('Opening Chrome…'); log('act','run','Launch Chrome');
+    await sleep(900); setLive('Loading Discord…'); log('act','run','Navigate discord.com');
+    await sleep(900); setLive('Finding #general…'); log('act','run','Open #general · my server');
+    await sleep(900);
+    setState('speaking'); setLive('Done — you’re in #general.'); log('ok','done','You’re in #general');
+    await sleep(1900);
+    setState('idle'); setLive('Listening for “Hey Jarvis”'); running=false;
+  };
+
+  /* ----- optional: real microphone reactivity ----- */
+  document.getElementById('mic').onclick=async function(){
+    if(micAnalyser){ this.textContent='try real mic'; this.setAttribute('aria-pressed','false');
+      micAnalyser=null; return; }
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      const ac=new (window.AudioContext||window.webkitAudioContext)();
+      const src=ac.createMediaStreamSource(stream);
+      micAnalyser=ac.createAnalyser(); micAnalyser.fftSize=256;
+      micData=new Uint8Array(micAnalyser.frequencyBinCount); src.connect(micAnalyser);
+      setState('listening'); this.textContent='■ mic live'; this.setAttribute('aria-pressed','true');
+    }catch(e){ setLive('Mic blocked — allow access to react to your voice.'); }
+  };
+
+  /* >>> HOOK: expose the three wiring points to the pywebview Python bridge
+     (jarvis/ui/overlay.py). These map to JarvisOverlay.set_state / say /
+     log_action.  Signatures:
+        setState(state)            state ∈ idle|listening|thinking|speaking|executing
+        setLive(text, caret=true)
+        log(kind, tag, text)       kind ∈ you|sys|act|ok                            */
+  window.setState = setState;
+  window.setLive  = setLive;
+  window.log      = log;
+})();
+</script>
