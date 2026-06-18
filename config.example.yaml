@@ -1,0 +1,111 @@
+# =============================================================================
+# AegisOS / Jarvis — configuration
+# -----------------------------------------------------------------------------
+# Copy this file to "config.yaml" (git-ignored) and edit per machine:
+#     cp config.example.yaml config.yaml      # macOS
+#     copy config.example.yaml config.yaml    # Windows
+#
+# Everything you'll realistically need to tweak per-OS (app names/paths,
+# Discord IDs, model choices, audio device) lives here — NOT in code.
+# Run `jarvis doctor` after editing to validate.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# BRAIN: turns your spoken/typed command into structured skill calls.
+# ---------------------------------------------------------------------------
+brain:
+  provider: claude            # "claude" (default, cloud) | "ollama" (offline)
+
+  claude:
+    # Tested IDs (2026): claude-opus-4-8, claude-sonnet-4-6,
+    # claude-haiku-4-5-20251001. Sonnet is the reliable default; switch to
+    # haiku for lower latency/cost, opus for the hardest multi-step commands.
+    model: claude-sonnet-4-6
+    max_tokens: 1024
+    temperature: 0
+
+  ollama:                     # only used when provider = "ollama"
+    model: qwen2.5:3b         # or llama3.2:3b — both fit the offline use case
+    host: http://localhost:11434
+    temperature: 0
+
+# ---------------------------------------------------------------------------
+# VOICE: wake word -> speech-to-text -> (brain) -> text-to-speech.
+# All models are small and run locally.
+# ---------------------------------------------------------------------------
+voice:
+  wake_word:
+    enabled: true
+    model: hey_jarvis         # bundled openWakeWord model
+    threshold: 0.5            # 0-1; raise if it triggers too easily
+
+  stt:                        # faster-whisper
+    model: base               # tiny | base | small (bigger = slower, better)
+    device: auto              # auto | cuda | cpu  (auto -> CUDA on RTX 3050)
+    compute_type: auto        # auto | int8 | float16 (auto picks per device)
+
+  tts:
+    engine: piper             # piper (neural) | os (macOS `say` / Windows SAPI)
+    piper_voice: en_US-lessac-medium
+    speed: 1.0
+
+  audio:
+    input_device: null        # null = system default; or a name/index (see doctor)
+    sample_rate: 16000
+
+# ---------------------------------------------------------------------------
+# APPS: alias -> how to launch it on each OS.
+# Add a new app = add an entry here. No code changes needed.
+#   macOS     uses `open -a "<name>"`
+#   windows   uses the literal path, OR launcher+args for special cases
+#             (env vars like %LocalAppData% are expanded at launch time).
+# ---------------------------------------------------------------------------
+apps:
+  discord:
+    macos: "Discord"
+    # Discord on Windows is an auto-updating app launched via its updater:
+    windows_launcher: "%LocalAppData%\\Discord\\Update.exe"
+    windows_args: ["--processStart", "Discord.exe"]
+
+  chrome:
+    macos: "Google Chrome"
+    windows: "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"
+
+  minecraft:
+    macos: "Minecraft"
+    windows: "%ProgramFiles(x86)%\\Minecraft Launcher\\MinecraftLauncher.exe"
+
+  vscode:
+    macos: "Visual Studio Code"
+    windows: "%LocalAppData%\\Programs\\Microsoft VS Code\\Code.exe"
+
+  spotify:
+    macos: "Spotify"
+    windows: "%AppData%\\Spotify\\Spotify.exe"
+
+# ---------------------------------------------------------------------------
+# WEB automation (Phase 6): the "open Discord in Chrome at #general" example.
+# Uses your logged-in Chrome profile so you stay signed in.
+# Find IDs: in Discord, enable Developer Mode (Settings > Advanced), then
+# right-click a server/channel -> "Copy Server ID" / "Copy Channel ID".
+# ---------------------------------------------------------------------------
+web:
+  chrome_profile: "Default"   # "Default", "Profile 1", ... (chrome://version)
+  # Default method just opens Discord's deep link in your logged-in Chrome —
+  # reliable and needs no setup. Set true to drive Chrome via Playwright instead
+  # (logs in via a dedicated profile; Chrome must not already use that profile).
+  use_playwright: false
+  # chrome_user_data_dir: "/path/to/a/dedicated/jarvis-chrome-profile"
+  discord:
+    servers:
+      myserver:               # <- the name you'll say ("...in my server")
+        guild_id: "000000000000000000"
+        channels:
+          general: "000000000000000000"
+          # add more: name -> channel id
+
+# ---------------------------------------------------------------------------
+# LOGGING
+# ---------------------------------------------------------------------------
+logging:
+  level: INFO                 # DEBUG | INFO | WARNING | ERROR

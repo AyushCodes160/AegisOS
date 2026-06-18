@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegisos-jarvis"
+version = "0.1.0"
+description = "Jarvis — a lightweight, cross-platform, voice-controlled desktop assistant"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "AyushCodes160" }]
+license = { text = "MIT" }
+
+# Runtime deps are pinned in requirements.txt (the source of truth for the
+# reproducible install). This list mirrors them loosely for `pip install -e .`.
+dependencies = [
+  "anthropic==0.39.0",
+  "python-dotenv==1.0.1",
+  "PyYAML==6.0.2",
+  "requests==2.32.3",
+  "rich==13.7.1",
+]
+
+[project.optional-dependencies]
+voice = [
+  "numpy==1.26.4",
+  "faster-whisper==1.0.3",
+  "openwakeword==0.6.0",
+  "onnxruntime==1.18.1",
+  "sounddevice==0.4.7",
+  "piper-tts==1.2.0",
+]
+web = ["playwright==1.44.0"]
+ui = ["pywebview==5.1"]
+dev = ["pytest==8.2.2"]
+
+[project.scripts]
+jarvis = "jarvis.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jarvis*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

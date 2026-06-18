@@ -1,0 +1,57 @@
+# =============================================================================
+# AegisOS / Jarvis — pinned dependencies
+# -----------------------------------------------------------------------------
+# IMPORTANT: this stack is tested on Python 3.11. The ML wheels below
+# (numpy 1.26, ctranslate2/faster-whisper, onnxruntime) do NOT yet publish
+# wheels for Python 3.13/3.14. Use a 3.11 virtualenv — the setup scripts do
+# this for you. `jarvis doctor` will warn if you run under an unsupported
+# interpreter.
+#
+# Versions are pinned for reproducibility across the Mac (dev) and the
+# Windows/RTX 3050 (deploy) machine. If a pin fails to install, run
+# `jarvis doctor` — it tells you exactly which package and why.
+# =============================================================================
+
+# --- Core (Phases 1-4: config, brain, skills, platform) ---
+anthropic==0.39.0          # Claude API client (default brain, tool-calling)
+python-dotenv==1.0.1       # load ANTHROPIC_API_KEY etc. from .env
+PyYAML==6.0.2              # config.yaml parsing
+requests==2.32.3           # lightweight HTTP (Ollama fallback, web skills)
+rich==13.7.1               # readable CLI / diagnostics output
+
+# --- Numerics (pinned <2.0: faster-whisper + openwakeword need numpy 1.x) ---
+numpy==1.26.4
+
+# --- Voice: STT (Phase 5) ---
+# faster-whisper uses CTranslate2 (CPU int8 on Mac, CUDA on the RTX 3050).
+faster-whisper==1.0.3
+
+# --- Voice: wake word (Phase 5) ---
+openwakeword==0.6.0
+onnxruntime==1.18.1        # openWakeWord inference backend (CPU, cross-platform)
+
+# --- Voice: capture (Phase 5) ---
+# PortAudio-backed; chosen over PyAudio for easier cross-platform install.
+sounddevice==0.4.7
+
+# --- Voice: TTS (Phase 5) ---
+piper-tts==1.2.0           # neural TTS; OS voice (say / SAPI) is the fallback
+
+# --- Web automation (Phase 6: Discord-channel-in-Chrome) ---
+playwright==1.44.0
+
+# --- Windows-only: system volume control (pycaw / Core Audio) ---
+# These have native Windows dependencies and only install on Windows; the
+# marker keeps `pip install -r requirements.txt` working on macOS.
+pycaw==20240210 ; sys_platform == "win32"
+comtypes==1.4.1 ; sys_platform == "win32"
+
+# --- On-screen HUD overlay ---
+# Frameless/transparent/always-on-top window for the assistant UI.
+# macOS: pulls pyobjc (Cocoa/WebKit) automatically.
+# Windows: uses the EdgeChromium/WebView2 backend (runtime is preinstalled on
+#          current Windows 10/11; pythonnet is pulled in automatically).
+pywebview==5.1
+
+# --- Dev / tests ---
+pytest==8.2.2
